@@ -166,9 +166,31 @@ void Joystick::_updateTXModeSettingsKey(Vehicle *activeVehicle)
     }
 }
 
+QString Joystick::_vehicleProfileGroup(Vehicle *vehicle) const
+{
+    if (!vehicle) {
+        return QString();
+    }
+
+    if (vehicle->fixedWing()) {
+        return QStringLiteral("FixedWing");
+    } else if (vehicle->multiRotor()) {
+        return QStringLiteral("MultiRotor");
+    } else if (vehicle->rover()) {
+        return QStringLiteral("Rover");
+    } else if (vehicle->vtol()) {
+        return QStringLiteral("VTOL");
+    } else if (vehicle->sub()) {
+        return QStringLiteral("Sub");
+    }
+
+    return QString();
+}
+
 void Joystick::_activeVehicleChanged(Vehicle *activeVehicle)
 {
     _updateTXModeSettingsKey(activeVehicle);
+    _loadVehicleProfileSettings(activeVehicle);
 
     if (activeVehicle) {
         QSettings settings;
@@ -208,14 +230,12 @@ void Joystick::_loadSettings()
     _accumulator = settings.value(_accumulatorSettingsKey, false).toBool();
     _deadband = settings.value(_deadbandSettingsKey, false).toBool();
     _axisFrequencyHz = settings.value(_axisFrequencySettingsKey, _defaultAxisFrequencyHz).toFloat(&convertOk);
-    _buttonFrequencyHz = settings.value(_buttonFrequencySettingsKey, _defaultButtonFrequencyHz).toFloat(&convertOk);
-    _circleCorrection  = settings.value(_circleCorrectionSettingsKey, false).toBool();
-    _negativeThrust = settings.value(_negativeThrustSettingsKey, false).toBool();
-    _throttleMode = static_cast<ThrottleMode_t>(settings.value(_throttleModeSettingsKey, ThrottleModeDownZero).toInt(&convertOk));
-
     badSettings |= !convertOk;
+    _buttonFrequencyHz = settings.value(_buttonFrequencySettingsKey, _defaultButtonFrequencyHz).toFloat(&convertOk);
+    badSettings |= !convertOk;
+    _circleCorrection  = settings.value(_circleCorrectionSettingsKey, false).toBool();
 
-    qCDebug(JoystickLog) << Q_FUNC_INFO << "calibrated:txmode:throttlemode:exponential:deadband:badsettings" << _calibrated << _transmitterMode << _throttleMode << _exponential << _deadband << badSettings;
+    qCDebug(JoystickLog) << Q_FUNC_INFO << "calibrated:txmode:exponential:deadband:badsettings" << _calibrated << _transmitterMode << _exponential << _deadband << badSettings;
 
     const QString minTpl("Axis%1Min");
     const QString maxTpl("Axis%1Max");
@@ -265,15 +285,43 @@ void Joystick::_loadSettings()
     // Remap to stored TX mode in settings
     _remapAxes (2, _transmitterMode, _rgFunctionAxis);
 
-    for (int button = 0; button < _totalButtonCount; button++) {
-        const QString buttonAction = settings.value(QString(_buttonActionNameKey).arg(button), QString()).toString();
-        if (buttonAction.isEmpty() || (buttonAction == _buttonActionNone)) {
-            continue;
-        }
+    if (badSettings) {
+        _calibrated = false;
+        settings.setValue(_calibratedSettingsKey, false);
+    }
 
+    _loadVehicleProfileSettings(activeVehicle);
+}
+
+void Joystick::_loadVehicleProfileSettings(Vehicle *activeVehicle)
+{
+    QSettings settings;
+    settings.beginGroup(_settingsGroup);
+    settings.beginGroup(_name);
+
+    const QString profileGroup = _vehicleProfileGroup(activeVehicle);
+    if (!profileGroup.isEmpty() && settings.childGroups().contains(profileGroup)) {
+        settings.beginGroup(profileGroup);
+    }
+
+    bool convertOk = false;
+    const int loadedThrottleMode = settings.value(_throttleModeSettingsKey, ThrottleModeDownZero).toInt(&convertOk);
+    if (convertOk && (loadedThrottleMode >= 0) && (loadedThrottleMode < ThrottleModeMax)) {
+        _throttleMode = static_cast<ThrottleMode_t>(loadedThrottleMode);
+    } else {
+        _throttleMode = ThrottleModeDownZero;
+    }
+    _negativeThrust = settings.value(_negativeThrustSettingsKey, false).toBool();
+
+    for (int button = 0; button < _totalButtonCount; button++) {
         if (_buttonActionArray[button]) {
             delete _buttonActionArray[button];
             _buttonActionArray[button] = nullptr;
+        }
+
+        const QString buttonAction = settings.value(QString(_buttonActionNameKey).arg(button), QString()).toString();
+        if (buttonAction.isEmpty() || (buttonAction == _buttonActionNone)) {
+            continue;
         }
 
         AssignedButtonAction *const ap = new AssignedButtonAction(buttonAction);
@@ -284,10 +332,9 @@ void Joystick::_loadSettings()
         qCDebug(JoystickLog) << Q_FUNC_INFO << "button:action" << button << _buttonActionArray[button]->action << _buttonActionArray[button]->repeat;
     }
 
-    if (badSettings) {
-        _calibrated = false;
-        settings.setValue(_calibratedSettingsKey, false);
-    }
+    emit throttleModeChanged(_throttleMode);
+    emit negativeThrustChanged(_negativeThrust);
+    emit buttonActionsChanged();
 }
 
 void Joystick::_saveButtonSettings()
@@ -296,11 +343,22 @@ void Joystick::_saveButtonSettings()
     settings.beginGroup(_settingsGroup);
     settings.beginGroup(_name);
 
+    const QString profileGroup = _vehicleProfileGroup(MultiVehicleManager::instance()->activeVehicle());
+    if (!profileGroup.isEmpty()) {
+        settings.beginGroup(profileGroup);
+    }
+
+    settings.setValue(_throttleModeSettingsKey, _throttleMode);
+    settings.setValue(_negativeThrustSettingsKey, _negativeThrust);
+
     for (int button = 0; button < _totalButtonCount; button++) {
         if (_buttonActionArray[button]) {
             settings.setValue(QString(_buttonActionNameKey).arg(button), _buttonActionArray[button]->action);
             settings.setValue(QString(_buttonActionRepeatKey).arg(button), _buttonActionArray[button]->repeat);
-            qCDebug(JoystickLog) << Q_FUNC_INFO << "button:action:repeat" << button <<  _buttonActionArray[button]->action << _buttonActionArray[button]->repeat;
+            qCDebug(JoystickLog) << Q_FUNC_INFO << "button:action:repeat" << button << _buttonActionArray[button]->action << _buttonActionArray[button]->repeat;
+        } else {
+            settings.setValue(QString(_buttonActionNameKey).arg(button), QString(_buttonActionNone));
+            settings.remove(QString(_buttonActionRepeatKey).arg(button));
         }
     }
 }
@@ -321,8 +379,6 @@ void Joystick::_saveSettings()
     settings.setValue(_deadbandSettingsKey, _deadband);
     settings.setValue(_axisFrequencySettingsKey, _axisFrequencyHz);
     settings.setValue(_buttonFrequencySettingsKey, _buttonFrequencyHz);
-    settings.setValue(_throttleModeSettingsKey, _throttleMode);
-    settings.setValue(_negativeThrustSettingsKey, _negativeThrust);
     settings.setValue(_circleCorrectionSettingsKey, _circleCorrection);
 
     qCDebug(JoystickLog) << Q_FUNC_INFO << "calibrated:throttlemode:deadband:txmode" << _calibrated << _throttleMode << _deadband << _circleCorrection << _transmitterMode;
@@ -814,10 +870,7 @@ void Joystick::setButtonRepeat(int button, bool repeat)
     _buttonActionArray[button]->repeat = repeat;
     _buttonActionArray[button]->buttonTime.start();
 
-    QSettings settings;
-    settings.beginGroup(_settingsGroup);
-    settings.beginGroup(_name);
-    settings.setValue(QString(_buttonActionRepeatKey).arg(button), _buttonActionArray[button]->repeat);
+    _saveButtonSettings();
 }
 
 bool Joystick::getButtonRepeat(int button)
@@ -837,15 +890,10 @@ void Joystick::setButtonAction(int button, const QString& action)
 
     qCWarning(JoystickLog) << Q_FUNC_INFO << button << action;
 
-    QSettings settings;
-    settings.beginGroup(_settingsGroup);
-    settings.beginGroup(_name);
     if (action.isEmpty() || action == _buttonActionNone) {
         if (_buttonActionArray[button]) {
             delete _buttonActionArray[button];
             _buttonActionArray[button] = nullptr;
-            settings.remove(QString(_buttonActionNameKey).arg(button));
-            settings.remove(QString(_buttonActionRepeatKey).arg(button));
         }
     } else {
         if (!_buttonActionArray[button]) {
@@ -861,11 +909,9 @@ void Joystick::setButtonAction(int button, const QString& action)
                 }
             }
         }
-
-        settings.setValue(QString(_buttonActionNameKey).arg(button), _buttonActionArray[button]->action);
-        settings.setValue(QString(_buttonActionRepeatKey).arg(button), _buttonActionArray[button]->repeat);
     }
 
+    _saveButtonSettings();
     emit buttonActionsChanged();
 }
 

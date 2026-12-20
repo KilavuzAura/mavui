@@ -248,6 +248,8 @@ private:
 
     void run() override;
 
+    QString _vehicleProfileGroup(Vehicle *vehicle) const;
+    void _loadVehicleProfileSettings(Vehicle *activeVehicle);
     void _saveSettings();
     void _saveButtonSettings();
     void _loadSettings();

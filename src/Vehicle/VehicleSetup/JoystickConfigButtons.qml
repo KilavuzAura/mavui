@@ -196,14 +196,15 @@ ColumnLayout {
                     function _findCurrentButtonAction() {
                         // Find the index in the dropdown of the current action, checks FW and QGC actions
                         if(_activeJoystick) {
-                            if (fact && fact.value > 0) {
+                            if (fact && fact.value > 0 && fact.enumIndex >= 0) {
                                 // This is a firmware function
                                 currentIndex = qgcActions.length + fact.enumIndex
                                 // For sanity reasons, make sure qgc is set to "no action" if the firmware is set to do something
                                 _activeJoystick.setButtonAction(modelData, "No Action")
                             } else {
                                 // If there is not firmware function, check QGC ones
-                                currentIndex = find(_activeJoystick.buttonActions[modelData])
+                                var qgcIdx = find(_activeJoystick.buttonActions[modelData])
+                                currentIndex = qgcIdx >= 0 ? qgcIdx : 0
                             }
                         }
                     }

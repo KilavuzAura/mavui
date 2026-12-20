@@ -520,9 +520,7 @@ FactMetaData *APMParameterMetaData::getMetaDataForFact(const QString &name, MAV_
                                                  << "type:" << metaData->type()
                                                  << "value:" << enumPair.first
                                                  << "error:" << errorString;
-                enumStrings.clear();
-                enumValues.clear();
-                break;
+                continue;
             }
         }
 
